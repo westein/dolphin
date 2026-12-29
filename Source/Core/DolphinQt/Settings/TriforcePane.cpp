@@ -3,10 +3,15 @@
 
 #include "DolphinQt/Settings/TriforcePane.h"
 
+#include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
 #include <QGroupBox>
+#include <QLabel>
 #include <QHeaderView>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -17,7 +22,10 @@
 
 #include "Core/Config/MainSettings.h"
 #include "Core/HW/DVD/AMMediaboard.h"
+#include "Core/HW/Triforce/HostSerialPort.h"
 
+#include "DolphinQt/Config/ConfigControls/ConfigBool.h"
+#include "DolphinQt/Config/ConfigControls/ConfigChoice.h"
 #include "DolphinQt/Config/Mapping/MappingWindow.h"
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
 #include "DolphinQt/QtUtils/QtUtils.h"
@@ -43,6 +51,38 @@ private:
 
   QTableWidget* m_ip_redirections_table;
 };
+
+// A serial port setting: an editable list of the ports this machine has now (refreshed by the
+// button), so another name (COM40, /dev/serial/by-id/...) can also be typed in.
+QWidget* CreateSerialPortPicker(const Config::Info<std::string>& setting)
+{
+  auto* const widget = new QWidget;
+  auto* const layout = new QHBoxLayout{widget};
+  layout->setContentsMargins(0, 0, 0, 0);
+
+  auto* const combo = new QComboBox;
+  combo->setEditable(true);
+  combo->setInsertPolicy(QComboBox::NoInsert);
+  combo->setMinimumContentsLength(12);
+  auto* const refresh = new QPushButton{QObject::tr("Refresh")};
+  layout->addWidget(combo, 1);
+  layout->addWidget(refresh);
+
+  const auto fill = [combo, setting] {
+    const QSignalBlocker blocker{combo};
+    combo->clear();
+    for (const std::string& name : Triforce::HostSerialPort::ListPorts())
+      combo->addItem(QString::fromStdString(name));
+    combo->setCurrentText(QString::fromStdString(Config::Get(setting)));
+  };
+  fill();
+
+  QObject::connect(refresh, &QPushButton::clicked, combo, fill);
+  QObject::connect(combo, &QComboBox::currentTextChanged, combo, [setting](const QString& text) {
+    Config::SetBaseOrCurrent(setting, text.trimmed().toStdString());
+  });
+  return widget;
+}
 
 }  // namespace
 
@@ -78,6 +118,55 @@ TriforcePane::TriforcePane()
     ip_redirections->setAttribute(Qt::WA_DeleteOnClose);
     ip_redirections->open();
   });
+
+  // A real Namco STR steering board on a host serial port (Mario Kart Arcade GP 1/2).
+  auto* const steering_group = new QGroupBox{tr("Real Steering Board (Mario Kart GP)")};
+  main_layout->addWidget(steering_group);
+
+  auto* const steering_layout = new QFormLayout{steering_group};
+
+  steering_layout->addRow(new ConfigBool{tr("Use real STR board on a serial port"),
+                                         Config::MAIN_TRIFORCE_STEERING_PASSTHROUGH});
+
+  steering_layout->addRow(tr("Serial port:"),
+                          CreateSerialPortPicker(Config::MAIN_TRIFORCE_STEERING_PORT));
+
+  steering_layout->addRow(tr("Baud rate:"),
+                          new ConfigChoiceMap<int>{{{QStringLiteral("9600"), 9600},
+                                                    {QStringLiteral("19200"), 19200},
+                                                    {QStringLiteral("38400"), 38400}},
+                                                   Config::MAIN_TRIFORCE_STEERING_BAUD});
+
+  steering_layout->addRow(
+      tr("POWER line:"),
+      new ConfigChoice{{tr("None"), tr("RTS"), tr("DTR")}, Config::MAIN_TRIFORCE_STEERING_POWER_LINE});
+
+  steering_layout->addRow(new ConfigBool{tr("Invert POWER line (asserted = motor off)"),
+                                         Config::MAIN_TRIFORCE_STEERING_POWER_INVERT});
+
+  auto* const steering_note = new QLabel{
+      tr("The baud rate must match the board's SW2-4 (ON: 9600, OFF: 19200). Keep SW2-3 OFF. "
+         "The POWER line drives the board's FREE input through an optocoupler. "
+         "Takes effect when a game starts.")};
+  steering_note->setWordWrap(true);
+  steering_layout->addRow(steering_note);
+
+  // The cabinet's real JVS I/O board on a USB-RS485 adapter (any Triforce game).
+  auto* const jvs_group = new QGroupBox{tr("Real I/O Board (JVS)")};
+  main_layout->addWidget(jvs_group);
+
+  auto* const jvs_layout = new QFormLayout{jvs_group};
+  jvs_layout->addRow(new ConfigBool{tr("Use the cabinet's JVS I/O board on a serial port"),
+                                    Config::MAIN_TRIFORCE_JVS_PASSTHROUGH});
+  jvs_layout->addRow(tr("RS-485 port:"), CreateSerialPortPicker(Config::MAIN_TRIFORCE_JVS_PORT));
+
+  auto* const jvs_note = new QLabel{
+      tr("The game reads the real controls and drives the real lamps and outputs (with a Namco "
+         "FCA, the steering board's POWER too: set the POWER line above to None). Close "
+         "BackForceFeeder or anything else using this port first. Takes effect when a game "
+         "starts.")};
+  jvs_note->setWordWrap(true);
+  jvs_layout->addRow(jvs_note);
 
   main_layout->addStretch(1);
 }

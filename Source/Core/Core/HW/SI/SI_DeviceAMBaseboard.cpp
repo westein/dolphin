@@ -28,7 +28,9 @@
 #include "Core/HW/Triforce/DeckReader.h"
 #include "Core/HW/Triforce/FZeroAX.h"
 #include "Core/HW/Triforce/ICCardReader.h"
+#include "Core/Config/MainSettings.h"
 #include "Core/HW/Triforce/JVSIO.h"
+#include "Core/HW/Triforce/JVSIOPassthrough.h"
 #include "Core/HW/Triforce/MarioKartGP.h"
 #include "Core/HW/Triforce/Touchscreen.h"
 #include "Core/Movie.h"
@@ -173,6 +175,13 @@ CSIDevice_AMBaseboard::CSIDevice_AMBaseboard(Core::System& system, SIDevices dev
   // Fallback to a Sega board.
   if (m_jvs_io_board == nullptr)
     m_jvs_io_board = std::make_unique<Triforce::Sega_837_13551_JVSIOBoard>(&m_io_ports);
+
+  // The cabinet's real I/O board on a host serial port, when the user has one.
+  if (Config::Get(Config::MAIN_TRIFORCE_JVS_PASSTHROUGH))
+  {
+    if (auto real_board = Triforce::JVSIOPassthrough::Create())
+      m_jvs_io_board = std::move(real_board);
+  }
 }
 
 CSIDevice_AMBaseboard::~CSIDevice_AMBaseboard() = default;

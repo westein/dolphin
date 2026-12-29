@@ -3,12 +3,18 @@
 
 #include "Core/HW/Triforce/MarioKartGP.h"
 
+#include <array>
+
 #include <fmt/ranges.h>
 
 #include "Common/BitUtils.h"
 #include "Common/ChunkFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/MsgHandler.h"
 #include "Common/Swap.h"
+
+#include "Core/Config/MainSettings.h"
+#include "Core/HW/Triforce/HostSerialPort.h"
 
 #include "Core/HW/GCPad.h"
 
@@ -61,6 +67,12 @@ void MarioKartGPCommon_IOAdapter::HandleGenericOutputsChanged(std::span<const u8
   if (bits_set[0] & 0x80u)
     m_steering_wheel->Reset();
 
+  // The motor's POWER line, for a real steering board.
+  if (bits_set[0] & 0x80u)
+    m_steering_wheel->SetPower(true);
+  else if (bits_cleared[0] & 0x80u)
+    m_steering_wheel->SetPower(false);
+
   const u8 bits_changed_0 = bits_set[0] | bits_cleared[0];
 
   constexpr auto LED_NAMES = std::to_array<std::pair<u8, const char*>>({
@@ -78,8 +90,112 @@ void MarioKartGPCommon_IOAdapter::HandleGenericOutputsChanged(std::span<const u8
   }
 }
 
+MarioKartGPSteeringWheel::MarioKartGPSteeringWheel()
+{
+  if (!Config::Get(Config::MAIN_TRIFORCE_STEERING_PASSTHROUGH))
+    return;
+
+  const std::string port_name = Config::Get(Config::MAIN_TRIFORCE_STEERING_PORT);
+  const int baud = Config::Get(Config::MAIN_TRIFORCE_STEERING_BAUD);
+  m_power_line = Config::Get(Config::MAIN_TRIFORCE_STEERING_POWER_LINE);
+  m_power_invert = Config::Get(Config::MAIN_TRIFORCE_STEERING_POWER_INVERT);
+
+  std::string error;
+  m_port = HostSerialPort::Open(port_name, baud, &error);
+  if (!m_port)
+  {
+    PanicAlertFmtT("Steering board passthrough: {0}\nThe emulated steering wheel is used instead.",
+                   error);
+    return;
+  }
+  NOTICE_LOG_FMT(SERIALINTERFACE_AMBB, "SteeringWheel: real board on {}, {} baud, POWER on {}",
+                 port_name, baud,
+                 m_power_line == 1 ? "RTS" : m_power_line == 2 ? "DTR" : "nothing");
+  ApplyPower();
+}
+
+MarioKartGPSteeringWheel::~MarioKartGPSteeringWheel() = default;
+
+void MarioKartGPSteeringWheel::SetPower(bool on)
+{
+  m_power = on;
+  if (m_port)
+  {
+    INFO_LOG_FMT(SERIALINTERFACE_AMBB, "SteeringWheel: POWER {}", on ? "on" : "off");
+    ApplyPower();
+  }
+}
+
+void MarioKartGPSteeringWheel::ApplyPower()
+{
+  const bool level = m_power != m_power_invert;
+  if (m_power_line == 1)
+    m_port->SetRTS(level);
+  else if (m_power_line == 2)
+    m_port->SetDTR(level);
+}
+
+void MarioKartGPSteeringWheel::UpdatePassthrough()
+{
+  // The game's bytes go to the board as they come.
+  const auto rx_span = GetRxByteSpan();
+  if (!rx_span.empty())
+  {
+    DEBUG_LOG_FMT(SERIALINTERFACE_AMBB, "SteeringWheel: to board: {:02x}",
+                  fmt::join(rx_span, " "));
+    if (m_port->Write(rx_span) < 0)
+    {
+      ERROR_LOG_FMT(SERIALINTERFACE_AMBB, "SteeringWheel: {} lost", m_port->GetName());
+      m_port.reset();
+      return;
+    }
+    ConsumeRxBytes(rx_span.size());
+  }
+
+  std::array<u8, 64> buffer;
+  const int count = m_port->Read(buffer);
+  if (count < 0)
+  {
+    ERROR_LOG_FMT(SERIALINTERFACE_AMBB, "SteeringWheel: {} lost", m_port->GetName());
+    m_port.reset();
+    return;
+  }
+  m_from_board.insert(m_from_board.end(), buffer.begin(), buffer.begin() + count);
+
+  // The board's answers are whole 3-byte messages: 'H' and a position (0-0x3FF), or a status
+  // such as "E00", "C01", "C06". Only whole messages go to the game; anything else (the debug
+  // text of SW2-3, a glitch) is skipped a byte at a time.
+  std::size_t pos = 0;
+  while (m_from_board.size() - pos >= 3)
+  {
+    const u8 a = m_from_board[pos];
+    const u8 b = m_from_board[pos + 1];
+    const u8 c = m_from_board[pos + 2];
+    const bool is_position = a == 'H' && b <= 0x03;
+    const bool is_status = (a == 'C' || a == 'E') && b >= '0' && b <= '9' && c >= '0' && c <= '9';
+    if (is_position || is_status)
+    {
+      if (is_status)
+        INFO_LOG_FMT(SERIALINTERFACE_AMBB, "SteeringWheel: board says {:c}{:c}{:c}", a, b, c);
+      WriteTxBytes(std::span{m_from_board}.subspan(pos, 3));
+      pos += 3;
+    }
+    else
+    {
+      ++pos;
+    }
+  }
+  m_from_board.erase(m_from_board.begin(), m_from_board.begin() + pos);
+}
+
 void MarioKartGPSteeringWheel::Update()
 {
+  if (m_port)
+  {
+    UpdatePassthrough();
+    return;
+  }
+
   constexpr std::size_t REQUEST_SIZE = 10;
 
   std::size_t rx_position = 0;

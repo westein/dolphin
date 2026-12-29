@@ -1,0 +1,31 @@
+# Windows build of this fork, for the STR steering board passthrough.
+# Run it from the Actions tab (or it runs on every push); download the
+# "dolphin-windows-x64" artifact from the finished run.
+name: Windows build (STR passthrough)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025   # Visual Studio 2026, which Dolphin's CMake presets need
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Configure
+        run: cmake --preset visualstudio-release-x64
+
+      - name: Build
+        run: cmake --build --preset visualstudio-build-release-x64
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: dolphin-windows-x64
+          path: Binary/x64/
+          if-no-files-found: error

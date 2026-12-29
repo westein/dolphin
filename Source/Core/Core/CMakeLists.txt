@@ -301,12 +301,16 @@ add_library(core
   HW/Triforce/DeckReader.h
   HW/Triforce/FZeroAX.cpp
   HW/Triforce/FZeroAX.h
+  HW/Triforce/HostSerialPort.cpp
+  HW/Triforce/HostSerialPort.h
   HW/Triforce/ICCardReader.cpp
   HW/Triforce/ICCardReader.h
   HW/Triforce/IOPorts.cpp
   HW/Triforce/IOPorts.h
   HW/Triforce/JVSIO.cpp
   HW/Triforce/JVSIO.h
+  HW/Triforce/JVSIOPassthrough.cpp
+  HW/Triforce/JVSIOPassthrough.h
   HW/Triforce/MarioKartGP.cpp
   HW/Triforce/MarioKartGP.h
   HW/Triforce/SerialDevice.cpp

@@ -710,6 +710,19 @@ static std::string GetDefaultTriforceIPRedirections()
 const Info<std::string> MAIN_TRIFORCE_IP_REDIRECTIONS{
     {System::Main, "Core", "TriforceIPRedirections"}, GetDefaultTriforceIPRedirections()};
 
+const Info<bool> MAIN_TRIFORCE_STEERING_PASSTHROUGH{
+    {System::Main, "Core", "TriforceSteeringPassthrough"}, false};
+const Info<std::string> MAIN_TRIFORCE_STEERING_PORT{{System::Main, "Core", "TriforceSteeringPort"},
+                                                    ""};
+const Info<int> MAIN_TRIFORCE_STEERING_BAUD{{System::Main, "Core", "TriforceSteeringBaud"}, 19200};
+const Info<int> MAIN_TRIFORCE_STEERING_POWER_LINE{
+    {System::Main, "Core", "TriforceSteeringPowerLine"}, 1};
+const Info<bool> MAIN_TRIFORCE_STEERING_POWER_INVERT{
+    {System::Main, "Core", "TriforceSteeringPowerInvert"}, false};
+const Info<bool> MAIN_TRIFORCE_JVS_PASSTHROUGH{{System::Main, "Core", "TriforceJVSPassthrough"},
+                                               false};
+const Info<std::string> MAIN_TRIFORCE_JVS_PORT{{System::Main, "Core", "TriforceJVSPort"}, ""};
+
 // Main.WiimoteAudioRouting
 
 const Info<bool> MAIN_WIIMOTE_AUDIO_ROUTING_ENABLED{

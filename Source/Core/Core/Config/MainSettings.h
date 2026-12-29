@@ -396,6 +396,18 @@ extern const std::array<Info<s16>, EMULATED_LOGITECH_MIC_COUNT> MAIN_LOGITECH_MI
 
 extern const Info<std::string> MAIN_TRIFORCE_IP_REDIRECTIONS;
 
+// A real Namco STR steering board on a host serial port (Mario Kart Arcade GP 1/2).
+extern const Info<bool> MAIN_TRIFORCE_STEERING_PASSTHROUGH;
+extern const Info<std::string> MAIN_TRIFORCE_STEERING_PORT;
+extern const Info<int> MAIN_TRIFORCE_STEERING_BAUD;
+// 0: none, 1: RTS, 2: DTR
+extern const Info<int> MAIN_TRIFORCE_STEERING_POWER_LINE;
+extern const Info<bool> MAIN_TRIFORCE_STEERING_POWER_INVERT;
+
+// The cabinet's real JVS I/O board on a USB-RS485 adapter, in place of the emulated one.
+extern const Info<bool> MAIN_TRIFORCE_JVS_PASSTHROUGH;
+extern const Info<std::string> MAIN_TRIFORCE_JVS_PORT;
+
 // Main.WiimoteAudioRouting
 
 static constexpr std::size_t WIIMOTE_SPEAKER_COUNT = 4;

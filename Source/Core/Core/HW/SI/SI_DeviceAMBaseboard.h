@@ -41,7 +41,8 @@ private:
 
   Triforce::IOPorts m_io_ports;
 
-  std::unique_ptr<Triforce::JVSIOBoard> m_jvs_io_board;
+  // An emulated JVSIOBoard, or the cabinet's real board (JVSIOPassthrough).
+  std::unique_ptr<Triforce::SerialDevice> m_jvs_io_board;
 
   // Magnetic Card Reader
   MagCard::MagneticCardReader::Settings m_mag_card_settings;
