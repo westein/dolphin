@@ -159,6 +159,8 @@ TriforcePane::TriforcePane()
   jvs_layout->addRow(new ConfigBool{tr("Use the cabinet's JVS I/O board on a serial port"),
                                     Config::MAIN_TRIFORCE_JVS_PASSTHROUGH});
   jvs_layout->addRow(tr("RS-485 port:"), CreateSerialPortPicker(Config::MAIN_TRIFORCE_JVS_PORT));
+  jvs_layout->addRow(new ConfigBool{tr("Hold View Change + Mode Change for 3 seconds to stop the game"),
+                                    Config::MAIN_TRIFORCE_JVS_EXIT_COMBO});
 
   auto* const jvs_note = new QLabel{
       tr("The game reads the real controls and drives the real lamps and outputs (with a Namco "

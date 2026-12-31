@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <chrono>
 #include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
 #include "Common/CommonTypes.h"
@@ -34,8 +37,16 @@ private:
   // Waits (briefly) for the board's answer to the frame just sent.
   void ReceiveAnswer();
 
+  // View Change + Mode Change held for 3 s on the cabinet stops the game (and, started with -b,
+  // quits Dolphin), so a frontend driven by the cabinet's controls can take over.
+  void WatchSwitches(std::span<const u8> answer_wire);
+
   std::unique_ptr<HostSerialPort> m_port;
   std::vector<u8> m_answer;
+  std::vector<u8> m_request;  // The frame being answered, unescaped.
+  bool m_exit_combo = false;
+  bool m_exit_requested = false;
+  std::optional<std::chrono::steady_clock::time_point> m_combo_since;
 };
 
 }  // namespace Triforce

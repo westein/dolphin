@@ -407,6 +407,8 @@ extern const Info<bool> MAIN_TRIFORCE_STEERING_POWER_INVERT;
 // The cabinet's real JVS I/O board on a USB-RS485 adapter, in place of the emulated one.
 extern const Info<bool> MAIN_TRIFORCE_JVS_PASSTHROUGH;
 extern const Info<std::string> MAIN_TRIFORCE_JVS_PORT;
+// View Change + Mode Change held for 3 s on the cabinet stops the game.
+extern const Info<bool> MAIN_TRIFORCE_JVS_EXIT_COMBO;
 
 // Main.WiimoteAudioRouting
 

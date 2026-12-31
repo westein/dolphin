@@ -722,6 +722,8 @@ const Info<bool> MAIN_TRIFORCE_STEERING_POWER_INVERT{
 const Info<bool> MAIN_TRIFORCE_JVS_PASSTHROUGH{{System::Main, "Core", "TriforceJVSPassthrough"},
                                                false};
 const Info<std::string> MAIN_TRIFORCE_JVS_PORT{{System::Main, "Core", "TriforceJVSPort"}, ""};
+const Info<bool> MAIN_TRIFORCE_JVS_EXIT_COMBO{{System::Main, "Core", "TriforceJVSExitCombo"},
+                                              true};
 
 // Main.WiimoteAudioRouting
 

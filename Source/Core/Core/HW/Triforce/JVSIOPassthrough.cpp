@@ -15,6 +15,7 @@
 
 #include "Core/Config/MainSettings.h"
 #include "Core/HW/Triforce/HostSerialPort.h"
+#include "Core/Host.h"
 
 namespace Triforce
 {
@@ -65,6 +66,57 @@ std::optional<FrameInfo> ParseFrame(std::span<const u8> wire)
   }
   return std::nullopt;
 }
+
+std::vector<u8> Unescape(std::span<const u8> wire)
+{
+  std::vector<u8> result;
+  bool escaped = false;
+  for (std::size_t i = 1; i < wire.size(); ++i)
+  {
+    if (wire[i] == JVS_MARK && !escaped)
+    {
+      escaped = true;
+      continue;
+    }
+    result.push_back(escaped ? u8(wire[i] + 1) : wire[i]);
+    escaped = false;
+  }
+  return result;  // node, count, data..., checksum
+}
+
+// The bytes a command's answer carries after its report byte, and the argument bytes it takes,
+// for the commands games mix with the switch poll; nothing for anything else.
+std::optional<std::pair<int, int>> CommandSizes(std::span<const u8> request)
+{
+  const auto arg = [&](std::size_t i) { return i < request.size() ? int(request[i]) : -1; };
+  switch (request[0])
+  {
+  case 0x11:
+  case 0x12:
+  case 0x13:
+    return std::pair{1, 0};
+  case 0x20:
+    return arg(2) < 0 ? std::nullopt : std::optional{std::pair{1 + arg(1) * arg(2), 2}};
+  case 0x21:
+  case 0x22:
+  case 0x23:
+    return arg(1) < 0 ? std::nullopt : std::optional{std::pair{2 * arg(1), 1}};
+  case 0x25:
+    return std::pair{4, 1};
+  case 0x30:
+  case 0x31:
+    return std::pair{0, 3};
+  case 0x32:
+    return arg(1) < 0 ? std::nullopt : std::optional{std::pair{0, 1 + arg(1)}};
+  case 0x33:
+    return arg(1) < 0 ? std::nullopt : std::optional{std::pair{0, 1 + 2 * arg(1)}};
+  case 0x37:
+  case 0x38:
+    return std::pair{0, 2};
+  default:
+    return std::nullopt;
+  }
+}
 }  // namespace
 
 std::unique_ptr<JVSIOPassthrough> JVSIOPassthrough::Create()
@@ -81,8 +133,51 @@ std::unique_ptr<JVSIOPassthrough> JVSIOPassthrough::Create()
   return std::unique_ptr<JVSIOPassthrough>{new JVSIOPassthrough(std::move(port))};
 }
 
-JVSIOPassthrough::JVSIOPassthrough(std::unique_ptr<HostSerialPort> port) : m_port{std::move(port)}
+JVSIOPassthrough::JVSIOPassthrough(std::unique_ptr<HostSerialPort> port)
+    : m_port{std::move(port)}, m_exit_combo{Config::Get(Config::MAIN_TRIFORCE_JVS_EXIT_COMBO)}
 {
+}
+
+void JVSIOPassthrough::WatchSwitches(std::span<const u8> answer_wire)
+{
+  if (!m_exit_combo || m_exit_requested || m_request.size() < 4)
+    return;
+  const std::vector<u8> answer = Unescape(answer_wire);
+  // answer: node, count, status, then each command's report and data.
+  if (answer.size() < 4 || answer[2] != 0x01)
+    return;
+
+  std::size_t a = 3;
+  std::size_t q = 2;  // m_request: node, count, commands..., checksum
+  const std::size_t request_end = m_request.size() - 1;
+  while (q < request_end && a + 1 < answer.size())
+  {
+    const auto sizes = CommandSizes(std::span{m_request}.subspan(q, request_end - q));
+    if (!sizes || answer[a] != 0x01)
+      return;
+    if (m_request[q] == 0x20)
+    {
+      if (sizes->first < 3 || a + 3 >= answer.size())
+        return;
+      // View Change + Mode Change: player 1's second switch byte, bits 1 and 0 (where a Namco
+      // FCA reports the two cabinet buttons).
+      const bool held = (answer[a + 3] & 0x03) == 0x03;
+      const auto now = std::chrono::steady_clock::now();
+      if (!held)
+        m_combo_since.reset();
+      else if (!m_combo_since)
+        m_combo_since = now;
+      else if (now - *m_combo_since >= std::chrono::seconds{3})
+      {
+        NOTICE_LOG_FMT(SERIALINTERFACE_JVSIO, "JVS passthrough: View + Mode held: stopping");
+        m_exit_requested = true;
+        Host_Message(HostMessageID::WMUserStop);
+      }
+      return;
+    }
+    a += 1 + sizes->first;
+    q += 1 + sizes->second;
+  }
 }
 
 JVSIOPassthrough::~JVSIOPassthrough() = default;
@@ -121,6 +216,7 @@ void JVSIOPassthrough::Update()
 
     // A broadcast gets no answer, except Set Address (the board taking it answers).
     const bool answered = frame->node != 0xff || frame->first_command == 0xf1;
+    m_request = Unescape(wire);
     ConsumeRxBytes(frame->wire_size);
     if (answered)
       ReceiveAnswer();
@@ -167,6 +263,7 @@ void JVSIOPassthrough::ReceiveAnswer()
       DEBUG_LOG_FMT(SERIALINTERFACE_JVSIO, "JVS passthrough: board: {:02x}",
                     fmt::join(m_answer, " "));
       WriteTxBytes(m_answer);
+      WatchSwitches(m_answer);
       m_answer.clear();
       return;
     }
