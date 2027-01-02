@@ -7,6 +7,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Common/CommonTypes.h"
@@ -40,6 +42,20 @@ private:
   // View Change + Mode Change held for 3 s on the cabinet stops the game (and, started with -b,
   // quits Dolphin), so a frontend driven by the cabinet's controls can take over.
   void WatchSwitches(std::span<const u8> answer_wire);
+
+  // MAIN_TRIFORCE_JVS_REMAP: the switch answer as the game sees it, rebuilt (escaped) when
+  // anything moves. "SRC>DST, ..." where each is sys.BIT or pPLAYER.BYTE.BIT (BIT 7 = top bit),
+  // or SRC "off". A destination takes the OR of its sources instead of its own input.
+  struct Switch
+  {
+    int player;  // 0 = the system byte
+    int byte;
+    int bit;
+  };
+  static std::optional<Switch> ParseSwitch(std::string_view text);
+  void ParseRemap(std::string_view text);
+  void ApplyRemap(std::vector<u8>& answer_wire) const;
+  std::vector<std::pair<std::optional<Switch>, Switch>> m_remap;
 
   std::unique_ptr<HostSerialPort> m_port;
   std::vector<u8> m_answer;

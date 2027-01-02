@@ -724,6 +724,7 @@ const Info<bool> MAIN_TRIFORCE_JVS_PASSTHROUGH{{System::Main, "Core", "TriforceJ
 const Info<std::string> MAIN_TRIFORCE_JVS_PORT{{System::Main, "Core", "TriforceJVSPort"}, ""};
 const Info<bool> MAIN_TRIFORCE_JVS_EXIT_COMBO{{System::Main, "Core", "TriforceJVSExitCombo"},
                                               true};
+const Info<std::string> MAIN_TRIFORCE_JVS_REMAP{{System::Main, "Core", "TriforceJVSRemap"}, ""};
 
 // Main.WiimoteAudioRouting
 

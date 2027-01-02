@@ -18,6 +18,7 @@
 #define BACKEND_NULLSOUND _trans("No Audio Output")
 #define BACKEND_CUBEB "Cubeb"
 #define BACKEND_OPENAL "OpenAL"
+#define BACKEND_OPENSLES "OpenSLES"
 #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
 
 namespace PowerPC
@@ -409,6 +410,8 @@ extern const Info<bool> MAIN_TRIFORCE_JVS_PASSTHROUGH;
 extern const Info<std::string> MAIN_TRIFORCE_JVS_PORT;
 // View Change + Mode Change held for 3 s on the cabinet stops the game.
 extern const Info<bool> MAIN_TRIFORCE_JVS_EXIT_COMBO;
+// Switches the game sees moved to other inputs, e.g. "p1.1.0>p1.1.5" (see JVSIOPassthrough.h).
+extern const Info<std::string> MAIN_TRIFORCE_JVS_REMAP;
 
 // Main.WiimoteAudioRouting
 

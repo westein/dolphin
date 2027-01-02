@@ -1,0 +1,281 @@
+diff --git a/Source/Core/Core/Config/MainSettings.cpp b/Source/Core/Core/Config/MainSettings.cpp
+index c59baae..a1b31fb 100644
+--- a/Source/Core/Core/Config/MainSettings.cpp
++++ b/Source/Core/Core/Config/MainSettings.cpp
+@@ -724,6 +724,7 @@ const Info<bool> MAIN_TRIFORCE_JVS_PASSTHROUGH{{System::Main, "Core", "TriforceJ
+ const Info<std::string> MAIN_TRIFORCE_JVS_PORT{{System::Main, "Core", "TriforceJVSPort"}, ""};
+ const Info<bool> MAIN_TRIFORCE_JVS_EXIT_COMBO{{System::Main, "Core", "TriforceJVSExitCombo"},
+                                               true};
++const Info<std::string> MAIN_TRIFORCE_JVS_REMAP{{System::Main, "Core", "TriforceJVSRemap"}, ""};
+ 
+ // Main.WiimoteAudioRouting
+ 
+diff --git a/Source/Core/Core/Config/MainSettings.h b/Source/Core/Core/Config/MainSettings.h
+index 7f4aa1b..27e39af 100644
+--- a/Source/Core/Core/Config/MainSettings.h
++++ b/Source/Core/Core/Config/MainSettings.h
+@@ -18,6 +18,7 @@
+ #define BACKEND_NULLSOUND _trans("No Audio Output")
+ #define BACKEND_CUBEB "Cubeb"
+ #define BACKEND_OPENAL "OpenAL"
++#define BACKEND_OPENSLES "OpenSLES"
+ #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
+ 
+ namespace PowerPC
+@@ -409,6 +410,8 @@ extern const Info<bool> MAIN_TRIFORCE_JVS_PASSTHROUGH;
+ extern const Info<std::string> MAIN_TRIFORCE_JVS_PORT;
+ // View Change + Mode Change held for 3 s on the cabinet stops the game.
+ extern const Info<bool> MAIN_TRIFORCE_JVS_EXIT_COMBO;
++// Switches the game sees moved to other inputs, e.g. "p1.1.0>p1.1.5" (see JVSIOPassthrough.h).
++extern const Info<std::string> MAIN_TRIFORCE_JVS_REMAP;
+ 
+ // Main.WiimoteAudioRouting
+ 
+diff --git a/Source/Core/Core/HW/Triforce/JVSIOPassthrough.cpp b/Source/Core/Core/HW/Triforce/JVSIOPassthrough.cpp
+index fbc548c..8fc4108 100644
+--- a/Source/Core/Core/HW/Triforce/JVSIOPassthrough.cpp
++++ b/Source/Core/Core/HW/Triforce/JVSIOPassthrough.cpp
+@@ -5,7 +5,9 @@
+ 
+ #include <array>
+ #include <chrono>
++#include <algorithm>
+ #include <optional>
++#include <string>
+ #include <thread>
+ 
+ #include <fmt/ranges.h>
+@@ -136,6 +138,158 @@ std::unique_ptr<JVSIOPassthrough> JVSIOPassthrough::Create()
+ JVSIOPassthrough::JVSIOPassthrough(std::unique_ptr<HostSerialPort> port)
+     : m_port{std::move(port)}, m_exit_combo{Config::Get(Config::MAIN_TRIFORCE_JVS_EXIT_COMBO)}
+ {
++  ParseRemap(Config::Get(Config::MAIN_TRIFORCE_JVS_REMAP));
++}
++
++std::optional<JVSIOPassthrough::Switch> JVSIOPassthrough::ParseSwitch(std::string_view text)
++{
++  std::vector<int> numbers;
++  bool system = false;
++  std::size_t i = 0;
++  if (text.starts_with("sys."))
++  {
++    system = true;
++    i = 4;
++  }
++  else if (text.starts_with("p"))
++  {
++    i = 1;
++  }
++  else
++  {
++    return std::nullopt;
++  }
++  int value = -1;
++  for (; i <= text.size(); ++i)
++  {
++    if (i < text.size() && text[i] >= '0' && text[i] <= '9')
++    {
++      value = (value < 0 ? 0 : value * 10) + (text[i] - '0');
++      if (value > 99)
++        return std::nullopt;
++    }
++    else if (i == text.size() || text[i] == '.')
++    {
++      if (value < 0)
++        return std::nullopt;
++      numbers.push_back(value);
++      value = -1;
++    }
++    else
++    {
++      return std::nullopt;
++    }
++  }
++  if (system && numbers.size() == 1 && numbers[0] <= 7)
++    return Switch{0, 0, numbers[0]};
++  if (!system && numbers.size() == 3 && numbers[0] >= 1 && numbers[2] <= 7)
++    return Switch{numbers[0], numbers[1], numbers[2]};
++  return std::nullopt;
++}
++
++void JVSIOPassthrough::ParseRemap(std::string_view text)
++{
++  std::string entry;
++  const auto finish = [&] {
++    if (entry.empty())
++      return;
++    const std::size_t arrow = entry.find('>');
++    std::optional<Switch> to;
++    if (arrow != std::string::npos)
++      to = ParseSwitch(std::string_view{entry}.substr(arrow + 1));
++    const std::string_view from_text = std::string_view{entry}.substr(0, arrow);
++    const std::optional<Switch> from = ParseSwitch(from_text);
++    if (!to || (!from && from_text != "off"))
++    {
++      PanicAlertFmtT("JVS passthrough: can't read button remap entry \"{0}\"; it's skipped.",
++                     entry);
++    }
++    else
++    {
++      m_remap.emplace_back(from, *to);
++      NOTICE_LOG_FMT(SERIALINTERFACE_JVSIO, "JVS passthrough: remap {}", entry);
++    }
++    entry.clear();
++  };
++  for (const char c : text)
++  {
++    if (c == ',' || c == ';')
++      finish();
++    else if (c != ' ' && c != '\t')
++      entry.push_back(char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
++  }
++  finish();
++}
++
++void JVSIOPassthrough::ApplyRemap(std::vector<u8>& answer_wire) const
++{
++  if (m_remap.empty() || m_request.size() < 4)
++    return;
++  std::vector<u8> answer = Unescape(answer_wire);  // node, count, status, reports..., sum
++  if (answer.size() < 5 || answer[2] != 0x01)
++    return;
++
++  std::size_t a = 3;
++  std::size_t q = 2;
++  const std::size_t request_end = m_request.size() - 1;
++  while (q < request_end && a + 1 < answer.size())
++  {
++    const auto sizes = CommandSizes(std::span{m_request}.subspan(q, request_end - q));
++    if (!sizes || answer[a] != 0x01)
++      return;
++    if (m_request[q] == 0x20)
++    {
++      const int players = m_request[q + 1];
++      const int bytes = m_request[q + 2];
++      if (a + 1 + sizes->first >= answer.size())
++        return;
++      u8* const data = &answer[a + 1];  // system byte, then each player's bytes
++      const auto offset = [&](const Switch& s) -> int {
++        if (s.player == 0)
++          return 0;
++        if (s.player > players || s.byte >= bytes)
++          return -1;
++        return 1 + (s.player - 1) * bytes + s.byte;
++      };
++      const std::vector<u8> original(data, data + sizes->first);
++      // Clear every destination, then OR in its sources as the board read them.
++      for (const auto& [from, to] : m_remap)
++      {
++        if (const int o = offset(to); o >= 0)
++          data[o] &= u8(~(1u << to.bit));
++      }
++      for (const auto& [from, to] : m_remap)
++      {
++        const int o = offset(to);
++        const int f = from ? offset(*from) : -1;
++        if (o >= 0 && f >= 0 && (original[f] & (1u << from->bit)))
++          data[o] |= u8(1u << to.bit);
++      }
++      if (std::equal(original.begin(), original.end(), data))
++        return;
++
++      u8 sum = 0;
++      for (std::size_t i = 0; i + 1 < answer.size(); ++i)
++        sum += answer[i];
++      answer.back() = sum;
++      answer_wire.assign(1, JVS_SYNC);
++      for (const u8 value : answer)
++      {
++        if (value == JVS_SYNC || value == JVS_MARK)
++        {
++          answer_wire.push_back(JVS_MARK);
++          answer_wire.push_back(u8(value - 1));
++        }
++        else
++        {
++          answer_wire.push_back(value);
++        }
++      }
++      return;
++    }
++    a += 1 + sizes->first;
++    q += 1 + sizes->second;
++  }
+ }
+ 
+ void JVSIOPassthrough::WatchSwitches(std::span<const u8> answer_wire)
+@@ -262,8 +416,9 @@ void JVSIOPassthrough::ReceiveAnswer()
+       }
+       DEBUG_LOG_FMT(SERIALINTERFACE_JVSIO, "JVS passthrough: board: {:02x}",
+                     fmt::join(m_answer, " "));
++      WatchSwitches(m_answer);  // the cabinet's own buttons, before any remap
++      ApplyRemap(m_answer);
+       WriteTxBytes(m_answer);
+-      WatchSwitches(m_answer);
+       m_answer.clear();
+       return;
+     }
+diff --git a/Source/Core/Core/HW/Triforce/JVSIOPassthrough.h b/Source/Core/Core/HW/Triforce/JVSIOPassthrough.h
+index 4a57d87..beecb7a 100644
+--- a/Source/Core/Core/HW/Triforce/JVSIOPassthrough.h
++++ b/Source/Core/Core/HW/Triforce/JVSIOPassthrough.h
+@@ -7,6 +7,8 @@
+ #include <memory>
+ #include <optional>
+ #include <span>
++#include <string_view>
++#include <utility>
+ #include <vector>
+ 
+ #include "Common/CommonTypes.h"
+@@ -41,6 +43,20 @@ private:
+   // quits Dolphin), so a frontend driven by the cabinet's controls can take over.
+   void WatchSwitches(std::span<const u8> answer_wire);
+ 
++  // MAIN_TRIFORCE_JVS_REMAP: the switch answer as the game sees it, rebuilt (escaped) when
++  // anything moves. "SRC>DST, ..." where each is sys.BIT or pPLAYER.BYTE.BIT (BIT 7 = top bit),
++  // or SRC "off". A destination takes the OR of its sources instead of its own input.
++  struct Switch
++  {
++    int player;  // 0 = the system byte
++    int byte;
++    int bit;
++  };
++  static std::optional<Switch> ParseSwitch(std::string_view text);
++  void ParseRemap(std::string_view text);
++  void ApplyRemap(std::vector<u8>& answer_wire) const;
++  std::vector<std::pair<std::optional<Switch>, Switch>> m_remap;
++
+   std::unique_ptr<HostSerialPort> m_port;
+   std::vector<u8> m_answer;
+   std::vector<u8> m_request;  // The frame being answered, unescaped.
+diff --git a/Source/Core/DolphinQt/Settings/TriforcePane.cpp b/Source/Core/DolphinQt/Settings/TriforcePane.cpp
+index 57dcac7..e41a381 100644
+--- a/Source/Core/DolphinQt/Settings/TriforcePane.cpp
++++ b/Source/Core/DolphinQt/Settings/TriforcePane.cpp
+@@ -9,6 +9,7 @@
+ #include <QHBoxLayout>
+ #include <QGroupBox>
+ #include <QLabel>
++#include <QLineEdit>
+ #include <QHeaderView>
+ #include <QPushButton>
+ #include <QSignalBlocker>
+@@ -162,6 +163,17 @@ TriforcePane::TriforcePane()
+   jvs_layout->addRow(new ConfigBool{tr("Hold View Change + Mode Change for 3 seconds to stop the game"),
+                                     Config::MAIN_TRIFORCE_JVS_EXIT_COMBO});
+ 
++  auto* const remap = new QLineEdit{QString::fromStdString(Config::Get(Config::MAIN_TRIFORCE_JVS_REMAP))};
++  remap->setPlaceholderText(QStringLiteral("p1.1.0>p1.1.5"));
++  remap->setToolTip(
++      tr("Buttons moved to the inputs the game expects: FROM>TO, separated by commas. Each is "
++         "pPLAYER.BYTE.BIT or sys.BIT (BIT 7 = top bit); FROM can be \"off\". On a Maximum Tune "
++         "cabinet, p1.1.0>p1.1.5 makes Mode Change Mario Kart's Item button."));
++  connect(remap, &QLineEdit::editingFinished, remap, [remap] {
++    Config::SetBaseOrCurrent(Config::MAIN_TRIFORCE_JVS_REMAP, remap->text().trimmed().toStdString());
++  });
++  jvs_layout->addRow(tr("Button remap:"), remap);
++
+   auto* const jvs_note = new QLabel{
+       tr("The game reads the real controls and drives the real lamps and outputs (with a Namco "
+          "FCA, the steering board's POWER too: set the POWER line above to None). Close "

@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QGroupBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QHeaderView>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -161,6 +162,17 @@ TriforcePane::TriforcePane()
   jvs_layout->addRow(tr("RS-485 port:"), CreateSerialPortPicker(Config::MAIN_TRIFORCE_JVS_PORT));
   jvs_layout->addRow(new ConfigBool{tr("Hold View Change + Mode Change for 3 seconds to stop the game"),
                                     Config::MAIN_TRIFORCE_JVS_EXIT_COMBO});
+
+  auto* const remap = new QLineEdit{QString::fromStdString(Config::Get(Config::MAIN_TRIFORCE_JVS_REMAP))};
+  remap->setPlaceholderText(QStringLiteral("p1.1.0>p1.1.5"));
+  remap->setToolTip(
+      tr("Buttons moved to the inputs the game expects: FROM>TO, separated by commas. Each is "
+         "pPLAYER.BYTE.BIT or sys.BIT (BIT 7 = top bit); FROM can be \"off\". On a Maximum Tune "
+         "cabinet, p1.1.0>p1.1.5 makes Mode Change Mario Kart's Item button."));
+  connect(remap, &QLineEdit::editingFinished, remap, [remap] {
+    Config::SetBaseOrCurrent(Config::MAIN_TRIFORCE_JVS_REMAP, remap->text().trimmed().toStdString());
+  });
+  jvs_layout->addRow(tr("Button remap:"), remap);
 
   auto* const jvs_note = new QLabel{
       tr("The game reads the real controls and drives the real lamps and outputs (with a Namco "
