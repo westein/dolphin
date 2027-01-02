@@ -54,7 +54,8 @@ private:
   };
   static std::optional<Switch> ParseSwitch(std::string_view text);
   void ParseRemap(std::string_view text);
-  void ApplyRemap(std::vector<u8>& answer_wire) const;
+  void ApplyRemap(std::vector<u8>& answer_wire);
+  bool m_told_no_segaboot = false;
   std::vector<std::pair<std::optional<Switch>, Switch>> m_remap;
 
   std::unique_ptr<HostSerialPort> m_port;

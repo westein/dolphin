@@ -1,0 +1,74 @@
+diff --git a/Source/Core/Core/HW/Triforce/JVSIOPassthrough.cpp b/Source/Core/Core/HW/Triforce/JVSIOPassthrough.cpp
+index 8fc4108..332ce74 100644
+--- a/Source/Core/Core/HW/Triforce/JVSIOPassthrough.cpp
++++ b/Source/Core/Core/HW/Triforce/JVSIOPassthrough.cpp
+@@ -16,8 +16,10 @@
+ #include "Common/MsgHandler.h"
+ 
+ #include "Core/Config/MainSettings.h"
++#include "Core/HW/DVD/AMMediaboard.h"
+ #include "Core/HW/Triforce/HostSerialPort.h"
+ #include "Core/Host.h"
++#include "VideoCommon/OnScreenDisplay.h"
+ 
+ namespace Triforce
+ {
+@@ -221,9 +223,27 @@ void JVSIOPassthrough::ParseRemap(std::string_view text)
+   finish();
+ }
+ 
+-void JVSIOPassthrough::ApplyRemap(std::vector<u8>& answer_wire) const
++void JVSIOPassthrough::ApplyRemap(std::vector<u8>& answer_wire)
+ {
+-  if (m_remap.empty() || m_request.size() < 4)
++  // Without SegaBoot the game's test menu crashes (as the emulated board's Test button knows):
++  // hold the cabinet's Test switch back then.
++  auto remap = m_remap;
++  if (!AMMediaboard::GetTestMenu())
++  {
++    remap.emplace_back(std::nullopt, Switch{0, 0, 7});
++    if (!m_told_no_segaboot && m_request.size() >= 4)
++    {
++      const std::vector<u8> raw = Unescape(answer_wire);
++      // The system byte follows the status and the switch command's report byte.
++      if (m_request[2] == 0x20 && raw.size() > 5 && raw[2] == 0x01 && (raw[4] & 0x80))
++      {
++        m_told_no_segaboot = true;
++        OSD::AddMessage("Test menu is disabled due to missing SegaBoot.", OSD::Duration::NORMAL,
++                        OSD::Color::RED);
++      }
++    }
++  }
++  if (remap.empty() || m_request.size() < 4)
+     return;
+   std::vector<u8> answer = Unescape(answer_wire);  // node, count, status, reports..., sum
+   if (answer.size() < 5 || answer[2] != 0x01)
+@@ -253,12 +273,12 @@ void JVSIOPassthrough::ApplyRemap(std::vector<u8>& answer_wire) const
+       };
+       const std::vector<u8> original(data, data + sizes->first);
+       // Clear every destination, then OR in its sources as the board read them.
+-      for (const auto& [from, to] : m_remap)
++      for (const auto& [from, to] : remap)
+       {
+         if (const int o = offset(to); o >= 0)
+           data[o] &= u8(~(1u << to.bit));
+       }
+-      for (const auto& [from, to] : m_remap)
++      for (const auto& [from, to] : remap)
+       {
+         const int o = offset(to);
+         const int f = from ? offset(*from) : -1;
+diff --git a/Source/Core/Core/HW/Triforce/JVSIOPassthrough.h b/Source/Core/Core/HW/Triforce/JVSIOPassthrough.h
+index beecb7a..ea9e6bd 100644
+--- a/Source/Core/Core/HW/Triforce/JVSIOPassthrough.h
++++ b/Source/Core/Core/HW/Triforce/JVSIOPassthrough.h
+@@ -54,7 +54,8 @@ private:
+   };
+   static std::optional<Switch> ParseSwitch(std::string_view text);
+   void ParseRemap(std::string_view text);
+-  void ApplyRemap(std::vector<u8>& answer_wire) const;
++  void ApplyRemap(std::vector<u8>& answer_wire);
++  bool m_told_no_segaboot = false;
+   std::vector<std::pair<std::optional<Switch>, Switch>> m_remap;
+ 
+   std::unique_ptr<HostSerialPort> m_port;
